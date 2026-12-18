@@ -18,7 +18,7 @@ function applyTheme(name){
   if(!themes.some(t=>t.id===name))name='emco';
   try{localStorage.setItem('vgk-theme',name)}catch{}
   document.documentElement.dataset.theme=name==='system'?(media.matches?'graphite':'light'):name;
-  $('#theme').value=name;$('#login-theme').value=name;
+  $('#theme').value=name;$('#login-theme').value=name;if(typeof updateWallpaper==='function')updateWallpaper();
   document.querySelectorAll('.theme-option').forEach(b=>{b.classList.toggle('selected',b.dataset.theme===name);b.setAttribute('aria-pressed',String(b.dataset.theme===name))});
 }
 for(const selector of ['#theme','#login-theme'])$(selector).innerHTML=themes.map(t=>`<option value="${t.id}">${t.name}</option>`).join('');
@@ -34,7 +34,7 @@ $('#scene-options').innerHTML=scenes.map(([id,n])=>`<button class="scene-option"
 function applyScene(id){
   if(!scenes.some(x=>x[0]===id))id='truck';
   document.documentElement.dataset.scene=id;$('#scene').value=id;$('#scene-caption').textContent=scenes.find(x=>x[0]===id)[1];
-  try{localStorage.setItem('vgk-scene',id)}catch{}
+  try{localStorage.setItem('vgk-scene',id)}catch{};if(typeof updateWallpaper==='function')updateWallpaper();
   document.querySelectorAll('.scene-option').forEach(b=>{b.classList.toggle('selected',b.dataset.scene===id);b.setAttribute('aria-pressed',String(b.dataset.scene===id))});
 }
 let savedScene='truck';try{savedScene=localStorage.getItem('vgk-scene')||'truck'}catch{}
@@ -48,7 +48,7 @@ function toast(message,error=false){
   clearTimeout(toastTimer);toastTimer=setTimeout(()=>{t.hidden=true},3800);
 }
 function showLogin(message=''){
-  epoch++;me=null;R=[];last='';defaults={};loading=false;editId=null;editNumber=null;copiedFrom=null;overdueSeen=null;auditRows=[];detailId=null;
+  epoch++;if(typeof clearPersonal==='function')clearPersonal();me=null;R=[];last='';defaults={};loading=false;editId=null;editNumber=null;copiedFrom=null;overdueSeen=null;auditRows=[];detailId=null;
   if($('#request-detail').open)$('#request-detail').close();$('#detail-body').replaceChildren();$('#audit-list').replaceChildren();$('#backup-list').replaceChildren();
   $('#workspace').hidden=true;$('#login').hidden=false;
   $('#password').value='';$('#login-error').textContent=message;$('#login-error').hidden=!message;
@@ -74,11 +74,11 @@ function resetForm(){
 async function showWorkspace(account){
   const current=++epoch;
   me=account;R=[];last='';flt='all';overdueSeen=null;$('#search').value='';$('#ttn-search').value='';
-  $('#account-name').textContent=me.username;$('#account-role').textContent=roles[me.role]||me.role;$('#avatar').textContent=me.username.slice(0,1).toUpperCase();
+  $('#account-name').textContent=me.username;$('#account-role').textContent=roles[me.role]||me.role;$('#avatar').textContent=me.username.slice(0,1).toUpperCase();if(typeof syncProfile==='function')syncProfile();
   $('#users-card').hidden=$('#nav-audit').hidden=me.role!=='admin';$('#save').disabled=me.role==='viewer';$('#viewer-message').hidden=me.role!=='viewer';
   try{defaults=await api('/defaults')}catch{defaults={vol:'200',qty:'1',tr:'Самосвал'}}
   if(!me||current!==epoch)return;
-  resetForm();$('#login').hidden=true;$('#workspace').hidden=false;go('new');render();await load();
+  resetForm();$('#login').hidden=true;$('#workspace').hidden=false;go('home');render();await load();
   const deep=new URLSearchParams(location.search).get('request');if(deep&&me){const r=find(deep);if(r){go('list');openDetail(r)}else toast('Заявка из QR-кода не найдена.',true)}
 }
 $('#login-form').onsubmit=async e=>{
@@ -151,16 +151,16 @@ function useRequest(r,copy=false){
   updateEditor();prev();if($('#request-detail').open)$('#request-detail').close();go('new');
 }
 $('#cancel-edit').onclick=()=>{resetForm();go('list')};
-const pages={new:['Новая заявка','Заполните данные — документ сформируется автоматически.'],list:['Реестр заявок','Отслеживайте исполнение и печатайте сохранённые заявки.'],ttn:['Подписанные ТТН','Загружайте PDF и находите документы по номеру заявки.'],calendar:['Календарь поставок','Плановое исполнение заявок по дням.'],analytics:['План и факт','Сравнение объёмов и выгрузка отчёта Excel по плановой дате.'],audit:['Журнал и резервные копии','История действий и защищённые архивы данных.'],settings:['Настройки','Управляйте оформлением и доступом к системе.']};
+const pages={home:['Главная','Обзор заявок и поставок.'],ocr:['ИИ-документы','Локальное распознавание и проверка товарно-транспортных накладных.'],new:['Новая заявка','Заполните данные — документ сформируется автоматически.'],list:['Реестр заявок','Отслеживайте исполнение и печатайте сохранённые заявки.'],ttn:['Подписанные ТТН','Загружайте PDF и фотографии, находите документы по номеру заявки.'],calendar:['Календарь поставок','Плановое исполнение заявок по дням.'],analytics:['План и факт','Сравнение объёмов и выгрузка отчёта Excel по плановой дате.'],audit:['Журнал и резервные копии','История действий и защищённые архивы данных.'],settings:['Настройки','Управляйте оформлением и доступом к системе.']};
 function go(t){
   if(!pages[t]||t==='audit'&&me?.role!=='admin')return;
   document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x.id===t));
   document.querySelectorAll('#nav button').forEach(b=>{b.classList.toggle('on',b.dataset.t===t);if(b.dataset.t===t)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
   $('#crumb').textContent=$('#page-title').textContent=pages[t][0];$('#page-subtitle').textContent=pages[t][1];
-  $('#metrics').hidden=['settings','audit','calendar','analytics'].includes(t);$('#new-shortcut').hidden=!['list','ttn','calendar'].includes(t)||!canWrite();
+  $('#metrics').hidden=['home','ocr','settings','audit','calendar','analytics'].includes(t);$('#new-shortcut').hidden=!['list','ttn','calendar'].includes(t)||!canWrite();
   if(t==='calendar')renderCalendar();if(t==='analytics')renderAnalytics();if(t==='audit')loadAudit();
   if(t==='new'&&editId!==null){$('#page-title').textContent='Редактирование заявки №'+editNumber;$('#crumb').textContent='Редактирование'}
-  if(t==='settings'&&me?.role==='admin')loadUsers();
+  if(t==='settings'&&me?.role==='admin')loadUsers();if(typeof onPage==='function')onPage(t);
 }
 $('#new-shortcut').onclick=()=>{resetForm();go('new')};
 $('#nav').onclick=e=>{const b=e.target.closest('[data-t]');if(b)go(b.dataset.t)};
@@ -197,10 +197,10 @@ function render(){
     <button class="btn secondary compact" data-action="print">Печать / QR</button>
     ${canDelete()?'<button class="btn secondary compact danger" data-action="delete">Удалить</button>':''}</div></div>`).join(''):empty('Заявки не найдены',R.length?'Измените фильтр или поисковый запрос.':'Создайте первую заявку в разделе «Новая заявка».');
   const t=R.filter(r=>matches(r,$('#ttn-search').value));
-  $('#tc').innerHTML=t.length?t.map(r=>`<div class="request-row" data-id="${E(r.id)}"><div class="request-info"><strong>№${E(r.n)} · ${E(r.mat)} · ${E(r.vol)} м³</strong><small>${fd(r.di)} · ${(r.files||[]).length} PDF</small>
-    <div class="files">${(r.files||[]).map((name,i)=>`<span class="file-chip"><a href="/api/requests/${encodeURIComponent(r.id)}/ttn/${i}" target="_blank" rel="noopener">${E(name)}</a>${canDelete()?`<button data-action="delete-file" data-index="${i}" aria-label="Удалить ТТН">×</button>`:''}</span>`).join('')||'<small>ТТН ещё не прикреплены</small>'}</div></div>
-    ${canWrite()?'<label class="btn primary compact">＋ Прикрепить PDF<input type="file" accept="application/pdf,.pdf" multiple hidden></label>':''}</div>`).join(''):empty('Документы не найдены',R.length?'Измените поисковый запрос.':'Сначала создайте заявку.');
-  if($('#calendar').classList.contains('on'))renderCalendar();if($('#analytics').classList.contains('on'))renderAnalytics();
+  $('#tc').innerHTML=t.length?t.map(r=>`<div class="request-row" data-id="${E(r.id)}"><div class="request-info"><strong>№${E(r.n)} · ${E(r.mat)} · ${E(r.vol)} м³</strong><small>${fd(r.di)} · ${(r.files||[]).length} файлов</small>
+    <div class="files">${(r.files||[]).map((name,i)=>`<span class="file-chip"><a href="/api/requests/${encodeURIComponent(r.id)}/ttn/${i}" target="_blank" rel="noopener">${E(name)}</a>${canWrite()?`<button data-action="recognize-file" data-index="${i}" title="Распознать ТТН" aria-label="Распознать ТТН">✦</button>`:''}${r.ttn_meta?.[name]?'<span class="verified-label" title="Проверено сотрудником">✓</span>':''}${canDelete()?`<button data-action="delete-file" data-index="${i}" aria-label="Удалить ТТН">×</button>`:''}</span>`).join('')||'<small>ТТН ещё не прикреплены</small>'}</div></div>
+    ${canWrite()?'<label class="btn primary compact">＋ Прикрепить документ<input type="file" accept="application/pdf,image/jpeg,image/png,image/webp" multiple hidden></label>':''}</div>`).join(''):empty('Документы не найдены',R.length?'Измените поисковый запрос.':'Сначала создайте заявку.');
+  if(typeof renderHome==='function'){renderHome();refreshOCRRequests()}if($('#calendar').classList.contains('on'))renderCalendar();if($('#analytics').classList.contains('on'))renderAnalytics();
 }
 $('#lc').onclick=async e=>{
   const b=e.target.closest('[data-action]'),row=e.target.closest('[data-id]');if(!b||!row)return;
@@ -224,7 +224,7 @@ $('#tc').onchange=async e=>{
   finally{inp.value='';inp.disabled=false;await load()}
 };
 $('#tc').onclick=async e=>{
-  const b=e.target.closest('[data-action="delete-file"]'),row=e.target.closest('[data-id]');if(!b||!row||!confirm('Удалить этот PDF?'))return;
+  const b=e.target.closest('[data-action]'),row=e.target.closest('[data-id]');if(!b||!row)return;if(b.dataset.action==='recognize-file'){openExistingOCR(row.dataset.id,Number(b.dataset.index));return}if(b.dataset.action!=='delete-file'||!confirm('Удалить этот документ?'))return;
   try{await api('/requests/'+encodeURIComponent(row.dataset.id)+'/ttn/'+encodeURIComponent(b.dataset.index),{method:'DELETE'});await load();toast('ТТН удалена.')}catch(e){toast(e.message,true)}
 };
 $('#password-form').onsubmit=async e=>{
@@ -249,6 +249,7 @@ function openDetail(r){
   $('#detail-title').textContent='Заявка №'+r.n+' · '+stateText(r);
   const fields=[['Груз',r.mat],['План, м³',r.vol],['Факт, м³',val(r.actual_vol)===null?'Не внесён':fmtNum(r.actual_vol)],['Дата исполнения',fd(r.di)],['Дата факта',r.actual_date?fd(r.actual_date):'—'],['Количество ТС',r.qty],['Адрес',r.adr],['Поставщик',r.sup],['Заказчик',r.cus],['Контакт',r.cp],['Телефон',r.ph],['ТТН',(r.files||[]).length]];
   $('#detail-body').innerHTML='<div class="detail-grid">'+fields.map(([n,v])=>`<div class="detail-value"><span>${E(n)}</span><strong>${E(v??'—')}</strong></div>`).join('')+'</div><div class="detail-qr"><img alt="QR-код заявки" src="/api/requests/'+encodeURIComponent(r.id)+'/qr.png"><p>Код открывает эту заявку после входа. Телефон должен иметь доступ к адресу сервера.</p></div>';
+  if(Object.keys(r.ttn_meta||{}).length)$('#detail-body').innerHTML+='<h2 class="scene-heading">Проверенные ТТН</h2>'+Object.entries(r.ttn_meta).map(([name,m])=>`<div class="detail-ttn"><strong>${E(name)}</strong><small>Проверил: ${E(m.reviewed_by)} · ${E(m.reviewed_at?.slice(0,10))}</small><div class="detail-grid">${[['Номер',m.fields?.number],['Дата',m.fields?.date],['Груз',m.fields?.material],['Количество',[m.fields?.volume,m.fields?.unit].filter(Boolean).join(' ')],['Автомобиль',m.fields?.vehicle],['Поставщик',m.fields?.supplier]].map(([k,v])=>`<div class="detail-value"><span>${k}</span><strong>${E(v||'—')}</strong></div>`).join('')}</div></div>`).join('');
   $('#detail-edit').hidden=$('#detail-copy').hidden=!canWrite();
   if(!$('#request-detail').open)$('#request-detail').showModal();
 }
@@ -311,7 +312,7 @@ $('#report-all').onclick=()=>{$('#report-from').value=$('#report-to').value='';r
 $('#report-export').onclick=e=>{if(!reportPeriod().valid){e.preventDefault();toast('Проверьте даты отчёта.',true)}};
 
 // Administrator-only audit and backups.
-const actionNames={login:'Вход',logout:'Выход',create:'Создание',edit:'Редактирование',copy:'Копирование',status:'Смена статуса',delete:'Удаление заявки',ttn_add:'Загрузка ТТН',ttn_delete:'Удаление ТТН',export:'Экспорт Excel',user_add:'Новый пользователь',user_delete:'Удаление пользователя',password:'Смена пароля',backup:'Резервная копия',backup_auto:'Автоматический архив',backup_download:'Скачивание архива'};
+const actionNames={login:'Вход',logout:'Выход',create:'Создание',edit:'Редактирование',copy:'Копирование',status:'Смена статуса',delete:'Удаление заявки',ttn_review:'Проверка ТТН',ttn_add:'Загрузка ТТН',ttn_delete:'Удаление ТТН',export:'Экспорт Excel',user_add:'Новый пользователь',user_delete:'Удаление пользователя',password:'Смена пароля',backup:'Резервная копия',backup_auto:'Автоматический архив',backup_download:'Скачивание архива'};
 function renderAudit(){
   const q=$('#audit-search').value.toLowerCase().trim();
   const rows=auditRows.filter(r=>[r.actor,actionNames[r.action]||r.action,r.request_n,r.detail].some(v=>String(v??'').toLowerCase().includes(q)));
@@ -324,4 +325,4 @@ async function loadAudit(){
 }
 $('#audit-search').oninput=renderAudit;$('#audit-refresh').onclick=loadAudit;
 $('#make-backup').onclick=async()=>{if(!canDelete())return;const b=$('#make-backup');b.disabled=true;try{await post('/backups',{});toast('Резервная копия создана.');await loadAudit()}catch(e){toast(e.message,true)}finally{b.disabled=false}};
-if(location.protocol==='file:')showLogin('Запустите start.bat, затем откройте адрес сервера.');else init();
+
