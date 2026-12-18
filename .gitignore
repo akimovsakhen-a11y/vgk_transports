@@ -8,3 +8,11 @@
 
 /ocr.local.json
 /ocr-tessdata/
+/android/.gradle/
+/android/.idea/
+/android/local.properties
+/android/**/build/
+*.apk
+*.aab
+*.jks
+*.keystore
