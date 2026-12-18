@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Транспорт · Заявки и ТТН</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <div id="login" class="login-layout" hidden>
+    <div class="login-brand">
+      <div class="brand-mark">Т</div>
+      <div class="login-art" aria-hidden="true"><div class="road road-a"></div><div class="road road-b"></div><div class="road road-c"></div><div class="road-stop"></div></div>
+      <div class="login-brand-copy"><span>ТРАНСПОРТ</span><h1>Заявки и ТТН<br>в одном месте.</h1><p>Оформление, печать и регистрация транспортных документов.</p></div>
+      <div class="login-footer">Рабочее пространство · Локальная сеть</div>
+    </div>
+    <div class="login-panel">
+      <div class="login-form-wrap">
+        <h2>Вход в систему</h2><p class="muted">Используйте свою рабочую учётную запись.</p>
+        <form id="login-form">
+          <label for="username">Логин</label><input id="username" autocomplete="username" required placeholder="Ваш логин">
+          <label for="password">Пароль</label><input id="password" type="password" autocomplete="current-password" required placeholder="Ваш пароль">
+          <div class="message error" id="login-error" role="alert" hidden></div>
+          <button type="submit" class="btn primary wide" id="login-button">Войти <span aria-hidden="true">→</span></button>
+        </form>
+        <p class="small muted">Нет учётной записи? Обратитесь к администратору.</p>
+      </div>
+    </div>
+  </div>
+  <div id="workspace" class="workspace" hidden>
+    <aside class="sidebar">
+      <div class="brand"><div class="brand-mark">Т</div><div><strong>Транспорт</strong><small>Заявки и ТТН</small></div></div>
+      <div class="side-section">РАБОЧЕЕ ПРОСТРАНСТВО</div>
+      <nav id="nav" aria-label="Основное меню">
+        <button data-t="new" class="nav-item on"><span class="nav-icon">＋</span>Новая заявка</button>
+        <button data-t="list" class="nav-item"><span class="nav-icon">▤</span>Реестр заявок <span class="nav-count" id="nav-count">0</span></button>
+        <button data-t="ttn" class="nav-item"><span class="nav-icon">▧</span>Подписанные ТТН</button>
+        <button data-t="settings" class="nav-item"><span class="nav-icon">⚙</span>Настройки</button>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="theme-label"><label for="theme">Оформление</label><select id="theme"><option value="light">Светлая</option><option value="graphite">Графит</option><option value="north">Север</option><option value="terracotta">Терракота</option><option value="system">Как в системе</option></select></div>
+        <div class="user-card"><div class="avatar" id="avatar">А</div><div><strong id="account-name"></strong><small id="account-role"></small></div><button id="logout" class="icon-btn" title="Выйти" aria-label="Выйти">↪</button></div>
+      </div>
+    </aside>
+    <div class="main-shell">
+      <header class="topbar"><div class="crumb">Транспорт <span>/</span> <strong id="crumb">Новая заявка</strong></div><div id="bn" role="status" class="connection"><i></i><span>Подключение…</span></div></header>
+      <main>
+        <div class="page-head"><div><h1 id="page-title">Новая заявка</h1><p id="page-subtitle">Заполните данные — документ сформируется автоматически.</p></div><button id="new-shortcut" class="btn primary" hidden>＋ Новая заявка</button></div>
+        <div class="metrics" id="metrics"><div class="metric"><span>Всего заявок</span><strong id="total">0</strong><small>В общем реестре</small></div><div class="metric"><span>В работе</span><strong id="pending">0</strong><small><i class="dot pending"></i> Ожидают исполнения</small></div><div class="metric"><span>Выполнено</span><strong id="completed">0</strong><small><i class="dot done"></i> Закрытые заявки</small></div><div class="metric"><span>С подписанными ТТН</span><strong id="with-files">0</strong><small>Документы прикреплены</small></div></div>
+        <section class="tab on" id="new">
+          <div class="editor-grid">
+            <form class="card editor" id="request-form">
+              <div class="card-heading"><h2>Данные заявки</h2><span class="chip">Черновик</span></div>
+              <fieldset><legend>Поставка</legend>
+                <div class="r2"><div><label for="dz">Дата заявки</label><input type="date" id="dz" required></div><div><label for="di">Дата исполнения</label><input type="date" id="di" required></div></div>
+                <div class="r2"><div><label for="mat">Наименование груза</label><input id="mat" list="ml" placeholder="Например, ЩПС 0-20" required><datalist id="ml"><option>ЩПС 0-20</option><option>Щебень 5-20</option><option>Щебень 20-40</option><option>Щебень 40-70</option><option>Щебень 70-120</option><option>ПГС</option><option>Песок</option><option>Грунт</option></datalist></div><div><label for="vol">Объём (м³)</label><input type="number" id="vol" min="0.001" step="any" value="200" required></div></div>
+                <div class="r2"><div><label for="tr">Вид транспорта</label><input id="tr" value="Самосвал"></div><div><label for="qty">Количество ТС</label><input type="number" id="qty" min="1" step="1" value="1" required></div></div>
+                <label for="inf">Дополнительная информация</label><textarea id="inf" rows="2" placeholder="Особенности погрузки, разгрузки или маршрута"></textarea>
+              </fieldset>
+              <fieldset><legend>Маршрут и контакт</legend><label for="adr">Пункт назначения (полный адрес)</label><input id="adr" placeholder="Адрес разгрузки"><div class="r2"><div><label for="cp">Контактное лицо</label><input id="cp" placeholder="ФИО"></div><div><label for="ph">Телефон</label><input id="ph" type="tel" placeholder="+7"></div></div></fieldset>
+              <fieldset><legend>Организации</legend><div class="r2"><div><label for="sup">Поставщик</label><input id="sup" placeholder="Название организации"></div><div><label for="dp">Телефон диспетчера</label><input id="dp" type="tel" placeholder="+7"></div></div><label for="cus">Заказчик (плательщик)</label><input id="cus" placeholder="Название организации"><label for="ini">ФИО инициатора, должность</label><input id="ini" placeholder="ФИО, должность, контакт"></fieldset>
+              <div class="actions"><button type="submit" class="btn primary" id="save">Сохранить заявку</button><button type="button" class="btn secondary" id="prn">Печать / PDF</button></div>
+              <p class="small muted" id="viewer-message" hidden>Режим просмотра — сохранение недоступно.</p>
+            </form>
+            <div class="card preview-card"><div class="card-heading"><div><h2>Предпросмотр</h2><p class="muted small">Печатная форма · A4</p></div><button type="button" class="btn secondary compact" id="preview-print">Печать</button></div><div class="paper-area"><div id="prev" class="doc"></div></div><div class="preview-foot"><span>Обновляется при заполнении полей</span></div></div>
+          </div>
+        </section>
+        <section class="tab" id="list"><div class="card list-card"><div class="list-tools"><div class="filter" id="flt"><button data-f="all" class="on">Все</button><button data-f="n">В работе</button><button data-f="d">Выполнены</button></div><input id="search" type="search" placeholder="Поиск по номеру, грузу, адресу" aria-label="Поиск заявок"></div><div id="lc"></div></div></section>
+        <section class="tab" id="ttn"><div class="card list-card"><div class="list-tools"><h2>Документы по заявкам</h2><input id="ttn-search" type="search" placeholder="Поиск по заявкам и ТТН" aria-label="Поиск ТТН"></div><div id="tc"></div></div></section>
+        <section class="tab" id="settings">
+          <div class="settings-grid"><div class="card"><h2>Оформление</h2><p class="muted">Тема сохраняется на этом устройстве. Печатный документ всегда белый.</p><div class="theme-options" id="theme-options"></div></div>
+          <div class="card"><h2>Сменить пароль</h2><form id="password-form"><label for="old-password">Текущий пароль</label><input id="old-password" type="password" autocomplete="current-password" required><label for="new-password">Новый пароль</label><input id="new-password" type="password" autocomplete="new-password" minlength="12" maxlength="256" required placeholder="Не менее 12 символов"><button class="btn primary settings-action" type="submit">Сменить пароль</button></form></div>
+          <div class="card users-card" id="users-card" hidden><h2>Пользователи</h2><p class="muted">Администратор управляет учётными записями; оператор оформляет заявки и загружает ТТН; просмотр — только чтение и печать.</p><form id="user-form"><div class="r2"><div><label for="new-user">Логин</label><input id="new-user" required pattern="[a-zA-Z0-9_.\-]{3,40}" placeholder="operator"></div><div><label for="user-role">Роль</label><select id="user-role"><option value="operator">Оператор</option><option value="viewer">Просмотр</option><option value="admin">Администратор</option></select></div></div><label for="user-password">Начальный пароль</label><input id="user-password" type="password" required minlength="12" maxlength="256" autocomplete="new-password"><button type="submit" class="btn primary settings-action">Добавить пользователя</button></form><div id="user-list"></div></div></div>
+        </section>
+      </main>
+    </div>
+  </div>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <noscript>Для работы приложения включите JavaScript.</noscript>
+</body></html>

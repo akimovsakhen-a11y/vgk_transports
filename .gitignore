@@ -1,0 +1,7 @@
+/Заявки на самосвал/
+/defaults.local.json
+/__pycache__/
+*.pyc
+*.zip
+*.url
+.env

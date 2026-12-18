@@ -1,0 +1,457 @@
+# -*- coding: utf-8 -*-
+"""Заявки и ТТН — локальное приложение, Python 3.8+."""
+import argparse
+import getpass
+import hashlib
+import hmac
+import html
+import json
+import os
+import re
+import secrets
+import shutil
+import socket
+import threading
+import time
+import urllib.parse
+from datetime import date
+from http.cookies import SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+BASE = Path(__file__).resolve().parent
+DATA = Path(os.environ.get("REQUESTS_DATA_DIR", str(BASE / "Заявки на самосвал"))).resolve()
+TTN = DATA / "ТТН"
+DB = DATA / "data.json"
+USERS = DATA / "users.json"
+DEFAULTS = BASE / "defaults.local.json"
+MAX_UPLOAD = 100 * 1024 * 1024
+MAX_JSON = 128 * 1024
+SESSION_SECONDS = 8 * 60 * 60
+ITERATIONS = 600_000
+ROLES = ("admin", "operator", "viewer")
+FIELDS = ("dz", "di", "mat", "vol", "tr", "qty", "inf", "adr", "cp", "ph", "sup", "dp", "cus", "ini")
+SECURE_COOKIE = os.environ.get("SECURE_COOKIE") == "1"
+LOCK = threading.RLock()
+SESSIONS = {}
+ATTEMPTS = {}
+DUMMY_SALT = secrets.token_hex(16)
+
+def read_json(path, default):
+    if not path.exists():
+        return default
+    with path.open(encoding="utf-8") as file:
+        return json.load(file)
+
+def write_json(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    with tmp.open("w", encoding="utf-8") as file:
+        json.dump(data, file, ensure_ascii=False, indent=2)
+    if os.name != "nt":
+        tmp.chmod(0o600)
+    os.replace(tmp, path)
+
+def users():
+    return read_json(USERS, {})
+
+def hash_password(password, salt):
+    return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt), ITERATIONS).hex()
+
+def check_password(password, account):
+    salt = account["salt"] if account else DUMMY_SALT
+    expected = account["hash"] if account else "0" * 64
+    return hmac.compare_digest(hash_password(password, salt), expected) and account is not None
+
+def valid_username(name):
+    if not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z0-9_.-]{3,40}", name):
+        raise ValueError("Логин: от 3 до 40 латинских букв, цифр, точек, дефисов или подчёркиваний.")
+    return name.lower()
+
+def change_user(name, password, role, create=True):
+    name = valid_username(name)
+    if not isinstance(password, str) or not 12 <= len(password) <= 256:
+        raise ValueError("Пароль должен содержать от 12 до 256 символов.")
+    if role not in ROLES:
+        raise ValueError("Некорректная роль.")
+    salt = secrets.token_hex(16)
+    account = {"salt": salt, "hash": hash_password(password, salt), "role": role}
+    with LOCK:
+        data = users()
+        if create and name in data:
+            raise ValueError("Такой логин уже существует.")
+        if not create and name not in data:
+            raise ValueError("Пользователь не найден.")
+        data[name] = account
+        write_json(USERS, data)
+        for token, session in list(SESSIONS.items()):
+            if session["username"] == name:
+                del SESSIONS[token]
+    return name
+
+def cookie(token="", duration=0):
+    return "vgk_session=" + token + "; Path=/; HttpOnly; SameSite=Strict; Max-Age=" + str(duration) + ("; Secure" if SECURE_COOKIE else "")
+
+def safe_name(s):
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", str(s)).strip(" .")
+    return (name[:120] or "file")
+
+def child(root, name):
+    if not isinstance(name, str) or Path(name).name != name or name in (".", "..") or "/" in name or "\\" in name:
+        raise ValueError("Недопустимый путь.")
+    path = (root / name).resolve()
+    if path.parent != root.resolve():
+        raise ValueError("Недопустимый путь.")
+    return path
+
+def normalized_request(raw):
+    if not isinstance(raw, dict):
+        raise ValueError("Некорректная заявка.")
+    r = {}
+    for key in FIELDS:
+        value = raw.get(key, "")
+        if not isinstance(value, (str, int, float)):
+            raise ValueError("Некорректное поле.")
+        r[key] = str(value).strip()
+        if len(r[key]) > 2000:
+            raise ValueError("Слишком длинное поле.")
+    if not r["mat"]:
+        raise ValueError("Укажите груз.")
+    try:
+        if not 0 < float(r["vol"]) <= 1e9 or not 1 <= int(r["qty"]) <= 100000:
+            raise ValueError()
+        date.fromisoformat(r["dz"])
+        date.fromisoformat(r["di"])
+    except (ValueError, OverflowError):
+        raise ValueError("Проверьте даты, объём и количество ТС.")
+    return r
+
+def doc_html(r):
+    esc = lambda key: html.escape(str(r.get(key, "")))
+    fmt = lambda key: html.escape(".".join(str(r.get(key, "")).split("-")[::-1]) + " г.")
+    groups = [
+        [("Дата заявки", fmt("dz")), ("Поставщик", esc("sup")), ("Заказчик (плательщик)", esc("cus")), ("Вид транспорта / Количество", esc("tr") + " — " + esc("qty")), ("Поставщик ТС", esc("sup")), ("Телефон диспетчера", esc("dp")), ("Дата исполнения заявки", fmt("di")), ("Дополнительная информация", esc("inf"))],
+        [("Заказчик", esc("cus")), ("Пункт назначения (полный адрес)", esc("adr")), ("Телефон", esc("ph")), ("Контактное лицо", esc("cp"))],
+        [("Наименование груза", esc("mat")), ("Общий объём", esc("vol") + " м³"), ("ФИО инициатора, должность", esc("ini"))],
+    ]
+    tables = "".join("<table>" + "".join("<tr><th>" + k + "</th><td>" + v + "</td></tr>" for k, v in group) + "</table>" for group in groups)
+    return '<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Заявка</title><style>body{font:13px/1.4 Arial,sans-serif;color:#111;margin:20px}h2{text-align:center;font-size:17px}table{width:100%;border-collapse:collapse;margin-bottom:10px}td,th{border:1px solid #888;padding:5px 7px;text-align:left;vertical-align:top;overflow-wrap:anywhere}th{background:#eee;width:38%}</style></head><body><h2>ЗАЯВКА НА САМОСВАЛ № ' + esc("n") + "</h2>" + tables + "</body></html>"
+
+def find_request(items, identifier):
+    return next((r for r in items if str(r.get("id")) == identifier), None)
+
+class APIError(Exception):
+    def __init__(self, status, message):
+        self.status, self.message = status, message
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+
+    def send(self, code=200, body=b"", content_type="application/json; charset=utf-8", extra=None):
+        if isinstance(body, (dict, list)):
+            body = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        if content_type.startswith("text/html"):
+            self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src 'self' about:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+        for key, value in (extra or {}).items():
+            self.send_header(key, value)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def json_body(self):
+        try:
+            return json.loads(self.body(MAX_JSON).decode("utf-8"))
+        except (ValueError, UnicodeError):
+            raise APIError(400, "Некорректный JSON.")
+
+    def body(self, maximum):
+        try:
+            n = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            raise APIError(400, "Некорректный размер.")
+        if n < 0 or n > maximum:
+            raise APIError(413, "Файл или запрос слишком большой.")
+        return self.rfile.read(n)
+
+    def session_token(self):
+        try:
+            return SimpleCookie(self.headers.get("Cookie", "")).get("vgk_session").value
+        except (AttributeError, ValueError):
+            return ""
+
+    def authenticated(self):
+        with LOCK:
+            session = SESSIONS.get(self.session_token())
+            if not session or session["expires"] < time.time():
+                raise APIError(401, "Войдите в систему.")
+            account = users().get(session["username"])
+            if not account:
+                raise APIError(401, "Войдите в систему.")
+            return {"username": session["username"], "role": account["role"]}
+
+    def write_guard(self):
+        if self.headers.get("X-Requested-With") != "VGK-Transport":
+            raise APIError(403, "Недопустимый запрос.")
+        # Cross-site browsers cannot set the custom header without a CORS preflight.
+        if self.headers.get("Sec-Fetch-Site") == "cross-site":
+            raise APIError(403, "Недопустимый источник.")
+
+    def login(self):
+        data = self.json_body()
+        if not isinstance(data, dict):
+            raise APIError(400, "Некорректный запрос.")
+        name = str(data.get("username", "")).lower()[:40]
+        password = data.get("password", "")
+        if not isinstance(password, str) or len(password) > 256:
+            raise APIError(401, "Неверный логин или пароль.")
+        ip = self.client_address[0]
+        now = time.time()
+        with LOCK:
+            for key, value in list(ATTEMPTS.items()):
+                if now - value[0] >= 300:
+                    del ATTEMPTS[key]
+            if len(ATTEMPTS) >= 5000 and ip not in ATTEMPTS:
+                raise APIError(429, "Слишком много попыток. Попробуйте позже.")
+            started, count = ATTEMPTS.get(ip, (now, 0))
+            if count >= 10:
+                raise APIError(429, "Слишком много попыток. Повторите через 5 минут.")
+            ATTEMPTS[ip] = (started, count + 1)
+            account = users().get(name)
+        if not check_password(password, account):
+            raise APIError(401, "Неверный логин или пароль.")
+        token = secrets.token_urlsafe(32)
+        with LOCK:
+            if users().get(name) != account:
+                raise APIError(401, "Повторите вход.")
+            for key, value in list(SESSIONS.items()):
+                if value["expires"] <= now:
+                    del SESSIONS[key]
+            SESSIONS.pop(self.session_token(), None)
+            SESSIONS[token] = {"username": name, "expires": now + SESSION_SECONDS}
+            ATTEMPTS.pop(ip, None)
+        return self.send(200, {"username": name, "role": account["role"]}, extra={"Set-Cookie": cookie(token, SESSION_SECONDS)})
+
+    def route(self, method):
+        parsed = urllib.parse.urlparse(self.path)
+        p = [urllib.parse.unquote(x) for x in parsed.path.strip("/").split("/")]
+        q = urllib.parse.parse_qs(parsed.query)
+        static = {"": ("index.html", "text/html; charset=utf-8"), "app.js": ("app.js", "text/javascript; charset=utf-8"), "style.css": ("style.css", "text/css; charset=utf-8")}
+        if method == "GET" and len(p) == 1 and p[0] in static:
+            name, mime = static[p[0]]
+            return self.send(200, (BASE / name).read_bytes(), mime)
+        if method != "GET":
+            self.write_guard()
+        if p == ["api", "login"] and method == "POST":
+            return self.login()
+        if p == ["api", "logout"] and method == "POST":
+            with LOCK:
+                SESSIONS.pop(self.session_token(), None)
+            return self.send(200, {"ok": True}, extra={"Set-Cookie": cookie()})
+        if p[0] != "api":
+            raise APIError(404, "Страница не найдена.")
+        actor = self.authenticated()
+        if p == ["api", "me"] and method == "GET":
+            return self.send(200, actor)
+        if p == ["api", "defaults"] and method == "GET":
+            d = {"vol": "200", "tr": "Самосвал", "qty": "1"}
+            local = read_json(DEFAULTS, {})
+            d.update({k: str(v) for k, v in local.items() if k in FIELDS})
+            return self.send(200, d)
+        if p == ["api", "password"] and method == "POST":
+            d = self.json_body()
+            with LOCK:
+                account = users().get(actor["username"])
+                if not check_password(str(d.get("old", ""))[:256], account):
+                    raise APIError(400, "Текущий пароль неверен.")
+                change_user(actor["username"], d.get("password"), actor["role"], create=False)
+            return self.send(200, {"ok": True}, extra={"Set-Cookie": cookie()})
+        if p == ["api", "users"]:
+            if actor["role"] != "admin":
+                raise APIError(403, "Только для администратора.")
+            if method == "GET":
+                with LOCK:
+                    return self.send(200, [{"username": name, "role": u["role"]} for name, u in sorted(users().items())])
+            if method == "POST":
+                d = self.json_body()
+                name = change_user(d.get("username"), d.get("password"), d.get("role"))
+                return self.send(201, {"username": name, "role": d["role"]})
+        if len(p) == 3 and p[:2] == ["api", "users"] and method == "DELETE":
+            if actor["role"] != "admin" or p[2] == actor["username"]:
+                raise APIError(403, "Нельзя удалить собственную учётную запись.")
+            with LOCK:
+                current = users()
+                if p[2] not in current:
+                    raise APIError(404, "Пользователь не найден.")
+                del current[p[2]]
+                write_json(USERS, current)
+                for token, session in list(SESSIONS.items()):
+                    if session["username"] == p[2]:
+                        del SESSIONS[token]
+            return self.send(200, {"ok": True})
+        if p[:2] != ["api", "requests"]:
+            raise APIError(404, "Не найдено.")
+        if method != "GET" and (actor["role"] == "viewer" or (method == "DELETE" and actor["role"] != "admin")):
+            raise APIError(403, "Недостаточно прав.")
+        if len(p) == 2:
+            if method == "GET":
+                with LOCK:
+                    return self.send(200, read_json(DB, []))
+            if method == "POST":
+                d = self.json_body()
+                r = normalized_request(d.get("r"))
+                with LOCK:
+                    items = read_json(DB, [])
+                    rid = int(time.time() * 1000)
+                    while find_request(items, str(rid)):
+                        rid += 1
+                    # Keep monotonic numbers even after deleting the last record.
+                    seq = DATA / "sequence.json"
+                    number = max([int(x.get("n", 0)) for x in items] + [int(read_json(seq, 0))]) + 1
+                    write_json(seq, number)
+                    r.update(id=rid, n=number, done=False, files=[], created_by=actor["username"])
+                    r["fn"] = safe_name("Заявка_%s_%s_%s" % (number, r["di"], r["mat"])) + ".html"
+                    DATA.mkdir(parents=True, exist_ok=True)
+                    child(DATA, r["fn"]).write_text(doc_html(r), encoding="utf-8")
+                    items.insert(0, r)
+                    write_json(DB, items)
+                return self.send(201, r)
+        if len(p) == 4 and p[3] == "ttn" and method == "POST":
+            data = self.body(MAX_UPLOAD)
+            if not data.startswith(b"%PDF-"):
+                raise APIError(400, "Разрешены только PDF-файлы.")
+            with LOCK:
+                items = read_json(DB, [])
+                r = find_request(items, p[2])
+                if r is None:
+                    raise APIError(404, "Заявка не найдена.")
+                directory = child(TTN, "Заявка_%s" % int(r["n"]))
+                directory.mkdir(parents=True, exist_ok=True)
+                name = safe_name(Path(q.get("name", ["ttn.pdf"])[0]).stem) + ".pdf"
+                base = name[:-4]
+                counter = 1
+                while name in r["files"] or child(directory, name).exists():
+                    name = base + "_%d.pdf" % counter
+                    counter += 1
+                child(directory, name).write_bytes(data)
+                r["files"].append(name)
+                write_json(DB, items)
+            return self.send(201, r)
+        with LOCK:
+            items = read_json(DB, [])
+            r = find_request(items, p[2]) if len(p) >= 3 else None
+            if r is None:
+                raise APIError(404, "Заявка не найдена.")
+            if len(p) == 3 and method == "PUT":
+                d = self.json_body()
+                if not isinstance(d.get("done"), bool):
+                    raise APIError(400, "Некорректный статус.")
+                r["done"] = d["done"]
+                write_json(DB, items)
+                return self.send(200, r)
+            if len(p) == 3 and method == "DELETE":
+                child(DATA, r["fn"]).unlink(missing_ok=True)
+                directory = child(TTN, "Заявка_%s" % int(r["n"]))
+                if directory.exists():
+                    shutil.rmtree(directory)
+                items.remove(r)
+                write_json(DB, items)
+                return self.send(200, {"ok": True})
+            if len(p) == 5 and p[3] == "ttn":
+                try:
+                    i = int(p[4])
+                    if i < 0:
+                        raise IndexError()
+                    name = r["files"][i]
+                    file = child(child(TTN, "Заявка_%s" % int(r["n"])), name)
+                except (ValueError, IndexError, KeyError):
+                    raise APIError(404, "ТТН не найдена.")
+                if method == "GET" and file.exists():
+                    return self.send(200, file.read_bytes(), "application/pdf", {"Content-Disposition": "inline; filename*=UTF-8''" + urllib.parse.quote(name)})
+                if method == "DELETE":
+                    file.unlink(missing_ok=True)
+                    r["files"].pop(i)
+                    write_json(DB, items)
+                    return self.send(200, r)
+        raise APIError(404, "Не найдено.")
+
+    def dispatch(self, method):
+        try:
+            self.route(method)
+        except APIError as exc:
+            self.send(exc.status, {"error": exc.message})
+        except (ValueError, AttributeError, KeyError, TypeError) as exc:
+            self.send(400, {"error": str(exc) if isinstance(exc, ValueError) else "Некорректный запрос."})
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except Exception as exc:
+            print("Ошибка сервера:", type(exc).__name__)
+            self.send(500, {"error": "Ошибка сервера. Проверьте консоль и данные."})
+
+    def do_GET(self): self.dispatch("GET")
+    def do_POST(self): self.dispatch("POST")
+    def do_PUT(self): self.dispatch("PUT")
+    def do_DELETE(self): self.dispatch("DELETE")
+
+def lan_ip():
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        try:
+            sock.connect(("10.255.255.255", 1))
+            return sock.getsockname()[0]
+        except OSError:
+            return "127.0.0.1"
+
+def main():
+    parser = argparse.ArgumentParser(description="Сервер заявок и ТТН")
+    parser.add_argument("port", type=int, nargs="?", default=8080)
+    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--reset-password", metavar="LOGIN")
+    args = parser.parse_args()
+    TTN.mkdir(parents=True, exist_ok=True)
+    if args.reset_password:
+        name = valid_username(args.reset_password)
+        account = users().get(name)
+        if not account:
+            parser.error("Пользователь не найден.")
+        pwd = getpass.getpass("Новый пароль: ")
+        if pwd != getpass.getpass("Повторите пароль: "):
+            parser.error("Пароли не совпадают.")
+        change_user(name, pwd, account["role"], create=False)
+        print("Пароль изменён. Запускайте сервер.")
+        return
+    if not users():
+        print("Первый запуск: создайте администратора (пароль не отображается).")
+        while True:
+            try:
+                name = input("Логин [admin]: ").strip() or "admin"
+                pwd = getpass.getpass("Пароль (не менее 12 символов): ")
+                if pwd != getpass.getpass("Повторите пароль: "):
+                    raise ValueError("Пароли не совпадают.")
+                change_user(name, pwd, "admin")
+                break
+            except ValueError as exc:
+                print(exc)
+            except (EOFError, KeyboardInterrupt):
+                print("\nСоздание пользователя отменено.")
+                return
+    srv = ThreadingHTTPServer((args.host, args.port), Handler)
+    print("Сервер запущен: http://localhost:%d" % args.port)
+    if args.host == "0.0.0.0":
+        print("В локальной сети: http://%s:%d" % (lan_ip(), args.port))
+        print("HTTP без шифрования — используйте только доверенную сеть или настройте HTTPS.")
+    print("Папка данных:", DATA)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.server_close()
+
+if __name__ == "__main__":
+    main()
