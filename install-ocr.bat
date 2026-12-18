@@ -1,10 +1,17 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
-echo EMCO Transport - Local OCR Setup
+echo EMCO Transport - Local OCR Setup (no PowerShell)
 echo.
-powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0install-ocr.ps1"
+where py >nul 2>nul
+if errorlevel 1 goto python
+py -X utf8 install_ocr.py %*
 set "result=%ERRORLEVEL%"
+goto end
+:python
+python -X utf8 install_ocr.py %*
+set "result=%ERRORLEVEL%"
+:end
 echo.
 pause
 exit /b %result%
