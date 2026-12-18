@@ -1,5 +1,6 @@
 """Local document recognition. No document is transmitted to an external API."""
 import os
+import json
 import re
 import shutil
 import subprocess
@@ -22,7 +23,26 @@ def kind(data):
     raise ValueError("Поддерживаются PDF, JPEG, PNG и WebP.")
 
 def engine():
-    return os.environ.get("TESSERACT_CMD") or shutil.which("tesseract") or next((str(p) for p in (Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "Tesseract-OCR" / "tesseract.exe",) if p.is_file()), None)
+    configured = os.environ.get("TESSERACT_CMD")
+    if configured:
+        return configured
+    try:
+        local = json.loads((Path(__file__).resolve().parent / "ocr.local.json").read_text(encoding="utf-8-sig"))
+        candidate = local.get("tesseract_cmd")
+        if isinstance(candidate, str) and Path(candidate).is_file():
+            return candidate
+    except (OSError, ValueError, AttributeError):
+        pass
+    return shutil.which("tesseract") or next((str(p) for p in (Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "Tesseract-OCR" / "tesseract.exe",) if p.is_file()), None)
+
+def tessdata_args():
+    configured = os.environ.get("OCR_TESSDATA_DIR")
+    if configured:
+        return ["--tessdata-dir", configured]
+    local = Path(__file__).resolve().parent / "ocr-tessdata"
+    if all((local / (lang + ".traineddata")).is_file() for lang in ("rus", "eng")):
+        return ["--tessdata-dir", str(local)]
+    return []
 
 def capabilities():
     import importlib.util
@@ -30,7 +50,7 @@ def capabilities():
     langs = []
     if cmd:
         try:
-            p = subprocess.run([cmd, "--list-langs"], capture_output=True, timeout=5, check=True)
+            p = subprocess.run([cmd, "--list-langs", *tessdata_args()], capture_output=True, timeout=5, check=True)
             langs = p.stdout.decode("utf-8", "replace").splitlines()[1:]
         except (OSError, subprocess.SubprocessError): pass
     return {"pdf": bool(importlib.util.find_spec("fitz") or shutil.which("pdftotext")), "ocr": bool(langs), "russian": "rus" in langs, "languages": langs, "max_pages": MAX_PAGES}
@@ -74,7 +94,7 @@ def recognize(data):
                 if not cap["ocr"]: raise ValueError("Для фото и сканов установите локальный Tesseract с языками rus и eng.")
                 lang = "+".join(x for x in ("rus","eng") if x in cap["languages"]) or cap["languages"][0]
                 try:
-                    result = subprocess.run([engine(), str(p), "stdout", "-l", lang, "--psm", "6"], capture_output=True, timeout=25, check=True)
+                    result = subprocess.run([engine(), str(p), "stdout", *tessdata_args(), "-l", lang, "--psm", "6"], capture_output=True, timeout=25, check=True)
                     return result.stdout.decode("utf-8", "replace")
                 except (OSError, subprocess.SubprocessError): raise ValueError("Не удалось распознать изображение. Проверьте качество и формат.")
             if ext != "pdf":

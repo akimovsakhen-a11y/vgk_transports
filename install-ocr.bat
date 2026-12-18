@@ -1,7 +1,10 @@
 @echo off
+chcp 65001 >nul
 cd /d "%~dp0"
-python -m pip install PyMuPDF
+echo EMCO Transport - Local OCR Setup
 echo.
-echo Install Tesseract OCR with Russian (rus) and English (eng) language packs separately.
-echo The base application does not require these optional packages.
+powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0install-ocr.ps1"
+set "result=%ERRORLEVEL%"
+echo.
 pause
+exit /b %result%

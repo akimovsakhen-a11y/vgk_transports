@@ -5,3 +5,6 @@
 *.zip
 *.url
 .env
+
+/ocr.local.json
+/ocr-tessdata/
