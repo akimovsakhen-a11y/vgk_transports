@@ -14,7 +14,9 @@ import socket
 import threading
 import time
 import urllib.parse
-from datetime import date
+import zipfile
+from datetime import date, datetime
+from transport_tools import qr_data_uri, qr_png, xlsx_report, volume
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -24,13 +26,15 @@ DATA = Path(os.environ.get("REQUESTS_DATA_DIR", str(BASE / "Заявки на с
 TTN = DATA / "ТТН"
 DB = DATA / "data.json"
 USERS = DATA / "users.json"
+AUDIT = DATA / "audit.jsonl"
+BACKUPS = DATA / "backups"
 DEFAULTS = BASE / "defaults.local.json"
 MAX_UPLOAD = 100 * 1024 * 1024
 MAX_JSON = 128 * 1024
 SESSION_SECONDS = 8 * 60 * 60
 ITERATIONS = 600_000
 ROLES = ("admin", "operator", "viewer")
-FIELDS = ("dz", "di", "mat", "vol", "tr", "qty", "inf", "adr", "cp", "ph", "sup", "dp", "cus", "ini")
+FIELDS = ("dz", "di", "mat", "vol", "tr", "qty", "inf", "adr", "cp", "ph", "sup", "dp", "cus", "ini", "actual_vol", "actual_date")
 SECURE_COOKIE = os.environ.get("SECURE_COOKIE") == "1"
 LOCK = threading.RLock()
 SESSIONS = {}
@@ -124,9 +128,97 @@ def normalized_request(raw):
         date.fromisoformat(r["di"])
     except (ValueError, OverflowError):
         raise ValueError("Проверьте даты, объём и количество ТС.")
+    if r["actual_vol"] and volume(r["actual_vol"]) is None:
+        raise ValueError("Фактический объём должен быть от 0 до 1 000 000 000 м³.")
+    if r["actual_date"]:
+        date.fromisoformat(r["actual_date"])
     return r
 
-def doc_html(r):
+def now_text():
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+def audit(actor, action, request=None, detail=""):
+    """Append application activity; do not record credentials/contact values."""
+    event = {"at": now_text(), "actor": str(actor), "action": action, "detail": str(detail)}
+    if request is not None:
+        event["request_id"] = request.get("id")
+        event["request_n"] = request.get("n")
+    with LOCK:
+        DATA.mkdir(parents=True, exist_ok=True)
+        with AUDIT.open("a", encoding="utf-8") as file:
+            file.write(json.dumps(event, ensure_ascii=False) + "\n")
+        if os.name != "nt":
+            AUDIT.chmod(0o600)
+
+def audit_entries():
+    from collections import deque
+    if not AUDIT.exists():
+        return []
+    with AUDIT.open(encoding="utf-8") as file:
+        entries = []
+        for line in reversed(deque(file, maxlen=500)):
+            try:
+                entry = json.loads(line)
+                if isinstance(entry, dict):
+                    entries.append(entry)
+            except ValueError:
+                continue
+        return entries
+
+def backup_create(actor, automatic=False):
+    """Snapshot data under the data lock; backups never include themselves."""
+    with LOCK:
+        BACKUPS.mkdir(parents=True, exist_ok=True)
+        today = date.today().isoformat()
+        if automatic and list(BACKUPS.glob("auto-"+today+"-*.zip")):
+            return None
+        name = ("auto-" if automatic else "manual-") + datetime.now().strftime("%Y-%m-%d-%H%M%S") + "-" + secrets.token_hex(3) + ".zip"
+        target = BACKUPS / name
+        tmp = target.with_suffix(".tmp")
+        try:
+            with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
+                for root, dirs, files in os.walk(DATA, followlinks=False):
+                    base = Path(root)
+                    dirs[:] = [d for d in dirs if not (base/d).is_symlink() and (base/d) != BACKUPS]
+                    for file in files:
+                        f = base / file
+                        if not f.is_symlink() and f.is_file() and not f.name.endswith(".tmp"):
+                            z.write(f, "data/" + f.relative_to(DATA).as_posix())
+                if DEFAULTS.is_file():
+                    z.write(DEFAULTS, "config/defaults.local.json")
+                z.writestr("backup-info.json", json.dumps({"created": now_text(), "format": 1, "automatic": automatic}, ensure_ascii=False))
+            if os.name != "nt":
+                tmp.chmod(0o600)
+            os.replace(tmp, target)
+        finally:
+            tmp.unlink(missing_ok=True)
+        audit(actor, "backup_auto" if automatic else "backup", detail=name)
+        if automatic:
+            for old in sorted(BACKUPS.glob("auto-*.zip"), reverse=True)[14:]:
+                old.unlink(missing_ok=True)
+        return {"name": name, "size": target.stat().st_size, "created": datetime.fromtimestamp(target.stat().st_mtime).astimezone().isoformat(timespec="seconds")}
+
+def backup_list():
+    if not BACKUPS.exists():
+        return []
+    return [{"name": p.name, "size": p.stat().st_size, "created": datetime.fromtimestamp(p.stat().st_mtime).astimezone().isoformat(timespec="seconds")} for p in sorted(BACKUPS.glob("*.zip"), reverse=True) if p.is_file() and not p.is_symlink()]
+
+def backup_worker():
+    while True:
+        try:
+            backup_create("system", automatic=True)
+        except Exception as exc:
+            print("Ошибка резервного копирования:", type(exc).__name__)
+        time.sleep(3600)
+
+def save_doc(r, url):
+    DATA.mkdir(parents=True, exist_ok=True)
+    file = child(DATA, r["fn"])
+    tmp = file.with_suffix(".tmp")
+    tmp.write_text(doc_html(r, url), encoding="utf-8")
+    os.replace(tmp, file)
+
+def doc_html(r, url="", auto_print=False):
     esc = lambda key: html.escape(str(r.get(key, "")))
     fmt = lambda key: html.escape(".".join(str(r.get(key, "")).split("-")[::-1]) + " г.")
     groups = [
@@ -135,7 +227,9 @@ def doc_html(r):
         [("Наименование груза", esc("mat")), ("Общий объём", esc("vol") + " м³"), ("ФИО инициатора, должность", esc("ini"))],
     ]
     tables = "".join("<table>" + "".join("<tr><th>" + k + "</th><td>" + v + "</td></tr>" for k, v in group) + "</table>" for group in groups)
-    return '<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Заявка</title><style>body{font:13px/1.4 Arial,sans-serif;color:#111;margin:20px}h2{text-align:center;font-size:17px}table{width:100%;border-collapse:collapse;margin-bottom:10px}td,th{border:1px solid #888;padding:5px 7px;text-align:left;vertical-align:top;overflow-wrap:anywhere}th{background:#eee;width:38%}</style></head><body><h2>ЗАЯВКА НА САМОСВАЛ № ' + esc("n") + "</h2>" + tables + "</body></html>"
+    qr = '<div class="qrcode"><img alt="QR-код заявки" src="' + qr_data_uri(url) + '"><div><b>Открыть заявку №' + esc("n") + '</b><br>Требуется вход в EMCO Transport</div></div>' if url else ""
+    script = '<script defer src="/print.js"></script>' if auto_print else ""
+    return '<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Заявка</title><style>body{font:13px/1.4 Arial,sans-serif;color:#111;margin:20px}h2{text-align:center;font-size:17px}table{width:100%;border-collapse:collapse;margin-bottom:10px}td,th{border:1px solid #888;padding:5px 7px;text-align:left;vertical-align:top;overflow-wrap:anywhere}th{background:#eee;width:38%}.qrcode{display:flex;align-items:center;gap:12px;break-inside:avoid;font:11px Arial,sans-serif}.qrcode img{width:28mm;height:28mm;image-rendering:pixelated}@page{size:A4;margin:14mm}</style>' + script + '</head><body><h2>ЗАЯВКА НА САМОСВАЛ № ' + esc("n") + "</h2>" + tables + qr + "</body></html>"
 
 def find_request(items, identifier):
     return next((r for r in items if str(r.get("id")) == identifier), None)
@@ -159,11 +253,36 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
         if content_type.startswith("text/html"):
-            self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src 'self' about:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+            self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; frame-src 'self' about:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
         for key, value in (extra or {}).items():
             self.send_header(key, value)
         self.end_headers()
         self.wfile.write(body)
+
+    def request_url(self, r):
+        configured = os.environ.get("PUBLIC_BASE_URL", "").strip().rstrip("/")
+        if configured:
+            parsed = urllib.parse.urlsplit(configured)
+            if parsed.scheme not in ("http", "https") or not parsed.netloc or parsed.query or parsed.fragment or parsed.username or parsed.password or parsed.path not in ("", "/"):
+                raise ValueError("PUBLIC_BASE_URL должен быть базовым адресом http(s)://хост:порт.")
+            origin = configured
+        else:
+            host = self.headers.get("Host", "")
+            if not re.fullmatch(r"(?:[a-zA-Z0-9.-]+|\[[0-9a-fA-F:]+\])(?::[0-9]{1,5})?", host) or len(host) > 180:
+                raise ValueError("Некорректный адрес сервера.")
+            origin = ("https://" if SECURE_COOKIE else "http://") + host
+        return origin + "/?request=" + urllib.parse.quote(str(r["id"]), safe="")
+
+    def send_file(self, file, content_type, filename):
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(file.stat().st_size))
+        self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + urllib.parse.quote(filename))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        with file.open("rb") as stream:
+            shutil.copyfileobj(stream, self.wfile)
 
     def json_body(self):
         try:
@@ -236,13 +355,14 @@ class Handler(BaseHTTPRequestHandler):
             SESSIONS.pop(self.session_token(), None)
             SESSIONS[token] = {"username": name, "expires": now + SESSION_SECONDS}
             ATTEMPTS.pop(ip, None)
+            audit(name, "login")
         return self.send(200, {"username": name, "role": account["role"]}, extra={"Set-Cookie": cookie(token, SESSION_SECONDS)})
 
     def route(self, method):
         parsed = urllib.parse.urlparse(self.path)
         p = [urllib.parse.unquote(x) for x in parsed.path.strip("/").split("/")]
         q = urllib.parse.parse_qs(parsed.query)
-        static = {"": ("index.html", "text/html; charset=utf-8"), "app.js": ("app.js", "text/javascript; charset=utf-8"), "style.css": ("style.css", "text/css; charset=utf-8")}
+        static = {"": ("index.html", "text/html; charset=utf-8"), "app.js": ("app.js", "text/javascript; charset=utf-8"), "style.css": ("style.css", "text/css; charset=utf-8"), "industrial-atlas.webp": ("industrial-atlas.webp", "image/webp"), "print.js": ("print.js", "text/javascript; charset=utf-8")}
         if method == "GET" and len(p) == 1 and p[0] in static:
             name, mime = static[p[0]]
             return self.send(200, (BASE / name).read_bytes(), mime)
@@ -252,7 +372,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.login()
         if p == ["api", "logout"] and method == "POST":
             with LOCK:
-                SESSIONS.pop(self.session_token(), None)
+                session = SESSIONS.pop(self.session_token(), None)
+                if session:
+                    audit(session["username"], "logout")
             return self.send(200, {"ok": True}, extra={"Set-Cookie": cookie()})
         if p[0] != "api":
             raise APIError(404, "Страница не найдена.")
@@ -271,6 +393,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not check_password(str(d.get("old", ""))[:256], account):
                     raise APIError(400, "Текущий пароль неверен.")
                 change_user(actor["username"], d.get("password"), actor["role"], create=False)
+                audit(actor["username"], "password")
             return self.send(200, {"ok": True}, extra={"Set-Cookie": cookie()})
         if p == ["api", "users"]:
             if actor["role"] != "admin":
@@ -281,6 +404,7 @@ class Handler(BaseHTTPRequestHandler):
             if method == "POST":
                 d = self.json_body()
                 name = change_user(d.get("username"), d.get("password"), d.get("role"))
+                audit(actor["username"], "user_add", detail=name)
                 return self.send(201, {"username": name, "role": d["role"]})
         if len(p) == 3 and p[:2] == ["api", "users"] and method == "DELETE":
             if actor["role"] != "admin" or p[2] == actor["username"]:
@@ -291,10 +415,40 @@ class Handler(BaseHTTPRequestHandler):
                     raise APIError(404, "Пользователь не найден.")
                 del current[p[2]]
                 write_json(USERS, current)
+                audit(actor["username"], "user_delete", detail=p[2])
                 for token, session in list(SESSIONS.items()):
                     if session["username"] == p[2]:
                         del SESSIONS[token]
             return self.send(200, {"ok": True})
+        if p == ["api", "export"] and method == "GET":
+            start, end = q.get("from", [""])[0], q.get("to", [""])[0]
+            with LOCK:
+                data = xlsx_report(read_json(DB, []), start, end)
+                audit(actor["username"], "export", detail=(start or "все даты") + " — " + (end or "все даты"))
+            return self.send(200, data, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             {"Content-Disposition": "attachment; filename=EMCO-transport-report.xlsx"})
+        if p[:2] in (["api", "audit"], ["api", "backups"]):
+            if actor["role"] != "admin":
+                raise APIError(403, "Только для администратора.")
+            if p == ["api", "audit"] and method == "GET":
+                with LOCK:
+                    return self.send(200, audit_entries())
+            if p == ["api", "backups"]:
+                if method == "GET":
+                    with LOCK:
+                        return self.send(200, backup_list())
+                if method == "POST":
+                    return self.send(201, backup_create(actor["username"]))
+            if len(p) == 3 and p[1] == "backups" and method == "GET":
+                with LOCK:
+                    if not re.fullmatch(r"(?:auto|manual)-[0-9-]+-[a-f0-9]{6}\.zip", p[2]):
+                        raise APIError(404, "Архив не найден.")
+                    file = child(BACKUPS, p[2])
+                    if not file.is_file():
+                        raise APIError(404, "Архив не найден.")
+                    audit(actor["username"], "backup_download", detail=p[2])
+                    return self.send_file(file, "application/zip", p[2])
+            raise APIError(404, "Не найдено.")
         if p[:2] != ["api", "requests"]:
             raise APIError(404, "Не найдено.")
         if method != "GET" and (actor["role"] == "viewer" or (method == "DELETE" and actor["role"] != "admin")):
@@ -306,21 +460,30 @@ class Handler(BaseHTTPRequestHandler):
             if method == "POST":
                 d = self.json_body()
                 r = normalized_request(d.get("r"))
+                if "done" in d and not isinstance(d["done"], bool):
+                    raise APIError(400, "Некорректный статус.")
                 with LOCK:
                     items = read_json(DB, [])
-                    rid = int(time.time() * 1000)
-                    while find_request(items, str(rid)):
-                        rid += 1
+                    idseq = DATA / "id-sequence.json"
+                    rid = max(int(time.time() * 1000), int(read_json(idseq, 0)) + 1,
+                              max([int(x.get("id", 0)) for x in items if str(x.get("id", "")).isdigit()] + [0]) + 1)
+                    write_json(idseq, rid)
                     # Keep monotonic numbers even after deleting the last record.
                     seq = DATA / "sequence.json"
                     number = max([int(x.get("n", 0)) for x in items] + [int(read_json(seq, 0))]) + 1
                     write_json(seq, number)
-                    r.update(id=rid, n=number, done=False, files=[], created_by=actor["username"])
+                    r.update(id=rid, n=number, done=bool(d.get("done", False)), files=[], created_by=actor["username"], created_at=now_text(), rev=1)
+                    copied = d.get("copied_from")
+                    if copied is not None:
+                        source = find_request(items, str(copied))
+                        if source is None:
+                            raise APIError(409, "Исходная заявка уже удалена.")
+                        r["copied_from"] = source["n"]
                     r["fn"] = safe_name("Заявка_%s_%s_%s" % (number, r["di"], r["mat"])) + ".html"
-                    DATA.mkdir(parents=True, exist_ok=True)
-                    child(DATA, r["fn"]).write_text(doc_html(r), encoding="utf-8")
+                    save_doc(r, self.request_url(r))
                     items.insert(0, r)
                     write_json(DB, items)
+                    audit(actor["username"], "copy" if copied is not None else "create", r, "Из заявки №" + str(r["copied_from"]) if copied is not None else "")
                 return self.send(201, r)
         if len(p) == 4 and p[3] == "ttn" and method == "POST":
             data = self.body(MAX_UPLOAD)
@@ -342,18 +505,46 @@ class Handler(BaseHTTPRequestHandler):
                 child(directory, name).write_bytes(data)
                 r["files"].append(name)
                 write_json(DB, items)
+                audit(actor["username"], "ttn_add", r, name)
             return self.send(201, r)
         with LOCK:
             items = read_json(DB, [])
             r = find_request(items, p[2]) if len(p) >= 3 else None
             if r is None:
                 raise APIError(404, "Заявка не найдена.")
+            if len(p) == 4 and method == "GET":
+                if p[3] == "qr.png":
+                    return self.send(200, qr_png(self.request_url(r)), "image/png")
+                if p[3] == "document":
+                    return self.send(200, doc_html(r, self.request_url(r), q.get("print", ["0"])[0] == "1").encode("utf-8"), "text/html; charset=utf-8")
             if len(p) == 3 and method == "PUT":
                 d = self.json_body()
-                if not isinstance(d.get("done"), bool):
-                    raise APIError(400, "Некорректный статус.")
-                r["done"] = d["done"]
+                if "r" in d:
+                    if d.get("rev") != r.get("rev", 0):
+                        raise APIError(409, "Заявка была изменена другим сотрудником. Откройте её заново.")
+                    changed = normalized_request(d["r"])
+                    status = d.get("done", r.get("done", False))
+                    if not isinstance(status, bool):
+                        raise APIError(400, "Некорректный статус.")
+                    keys = [key for key in FIELDS if str(r.get(key, "")) != changed[key]]
+                    if r.get("done") != status:
+                        keys.append("done")
+                    r.update(changed)
+                    r["done"] = status
+                    action = "edit"
+                    detail = ", ".join(keys) or "Без изменения полей"
+                else:
+                    if not isinstance(d.get("done"), bool):
+                        raise APIError(400, "Некорректный статус.")
+                    r["done"] = d["done"]
+                    action = "status"
+                    detail = "Выполнена" if r["done"] else "В работе"
+                r["updated_by"] = actor["username"]
+                r["updated_at"] = now_text()
+                r["rev"] = int(r.get("rev", 0)) + 1
+                save_doc(r, self.request_url(r))
                 write_json(DB, items)
+                audit(actor["username"], action, r, detail)
                 return self.send(200, r)
             if len(p) == 3 and method == "DELETE":
                 child(DATA, r["fn"]).unlink(missing_ok=True)
@@ -362,6 +553,7 @@ class Handler(BaseHTTPRequestHandler):
                     shutil.rmtree(directory)
                 items.remove(r)
                 write_json(DB, items)
+                audit(actor["username"], "delete", r)
                 return self.send(200, {"ok": True})
             if len(p) == 5 and p[3] == "ttn":
                 try:
@@ -378,6 +570,7 @@ class Handler(BaseHTTPRequestHandler):
                     file.unlink(missing_ok=True)
                     r["files"].pop(i)
                     write_json(DB, items)
+                    audit(actor["username"], "ttn_delete", r, name)
                     return self.send(200, r)
         raise APIError(404, "Не найдено.")
 
@@ -441,6 +634,7 @@ def main():
                 print("\nСоздание пользователя отменено.")
                 return
     srv = ThreadingHTTPServer((args.host, args.port), Handler)
+    threading.Thread(target=backup_worker, daemon=True).start()
     print("Сервер запущен: http://localhost:%d" % args.port)
     if args.host == "0.0.0.0":
         print("В локальной сети: http://%s:%d" % (lan_ip(), args.port))

@@ -187,3 +187,78 @@ main{max-width:1510px;margin:auto;padding:28px 30px 44px}.page-head{display:flex
   :root:is([data-theme="emco"],[data-theme="emco-dark"]) .connection{padding:4px 6px}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+/* Independent industrial imagery, real theme-aware navigation and operations views. */
+:root{--scene-x:0%;--scene-y:0%;--plan:#697985;--fact:#1f825c}
+:root[data-scene="ship"]{--scene-x:100%;--scene-y:0%}
+:root[data-scene="coal"]{--scene-x:0%;--scene-y:100%}
+:root[data-scene="conveyor"]{--scene-x:100%;--scene-y:100%}
+:root[data-theme="emco"]{--sidebar:#fff;--sidebar-ink:#202124;--sidebar-muted:#565d64;--side-active:#fcebea;--side-active-ink:#a7211d;--side-border:#e4e6e9;--brand-mark-color:#202124;--emco-red:#c52723}
+:root[data-theme="emco"] .sidebar{border-right:1px solid var(--side-border)}
+:root[data-theme="emco"] .nav-count{background:#e8ebee;color:#4e565d}
+:root[data-theme="emco"] .theme-label select,:root[data-theme="emco"] .side-scene select{background:#f7f8f9;color:#202124}
+:root[data-theme="emco"] .theme-label select option,:root[data-theme="emco"] .side-scene select option{background:#fff;color:#202124}
+:root[data-theme="emco"] .user-card .avatar{background:#fcebea;color:#a7211d}
+:root[data-theme="emco"] .login-identity .emco-symbol{color:#fff}
+:root[data-theme="emco"] .login-identity .emco-wordmark{color:#ff625d}
+.sidebar{overflow:hidden;padding-bottom:13px}
+.sidebar nav{min-height:0;overflow-y:auto;flex-shrink:1;scrollbar-width:thin}
+.sidebar-bottom{flex-shrink:0}
+.side-scene{padding:10px 8px 0}
+.scene-photo,.scene-thumb{background-image:url("/industrial-atlas.webp");background-size:200% 200%;background-position:var(--scene-x) var(--scene-y);aspect-ratio:16/9;background-repeat:no-repeat;position:relative;overflow:hidden;border-radius:6px}
+.scene-photo{box-shadow:0 3px 12px #0001;isolation:isolate;border:1px solid var(--side-border)}
+.scene-gradient{position:absolute;inset:0;background:linear-gradient(0deg,#0b0c0ed9,transparent 58%)}
+.scene-photo span{position:absolute;left:8px;right:5px;bottom:7px;color:#fff;font-size:10px;font-weight:700;letter-spacing:.1px}
+.side-scene label{font-size:11px;color:var(--sidebar-muted);margin:7px 0 3px}
+.side-scene select{font-size:11px;min-height:30px;padding:4px 6px;background:var(--sidebar);color:var(--sidebar-ink);border-color:var(--side-border)}
+.sidebar .theme-label{padding:7px 8px 9px}
+.scene-heading{margin-top:22px}
+.scene-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}
+.scene-option{border:1px solid var(--border);border-radius:7px;background:var(--surface);color:var(--text);padding:7px;font-size:12px;font-weight:650;text-align:left}
+.scene-option.selected{border:2px solid var(--accent);padding:6px}
+.scene-thumb{display:block;margin-bottom:6px}
+.scene-thumb[data-scene="truck"]{background-position:0 0}
+.scene-thumb[data-scene="ship"]{background-position:100% 0}
+.scene-thumb[data-scene="coal"]{background-position:0 100%}
+.scene-thumb[data-scene="conveyor"]{background-position:100% 100%}
+:root:is([data-theme="emco"],[data-theme="emco-dark"]) .login-art:after{content:"";position:absolute;right:0;bottom:0;width:79%;aspect-ratio:16/9;background-image:linear-gradient(135deg,#151619b0,#15161918),url("/industrial-atlas.webp");background-size:100% 100%,200% 200%;background-position:center,var(--scene-x) var(--scene-y);background-repeat:no-repeat;clip-path:polygon(35% 0,100% 0,100% 100%,0 100%);opacity:.80;z-index:-1}
+:root:is([data-theme="emco"],[data-theme="emco-dark"]) .login-art{isolation:isolate}
+:root:is([data-theme="emco"],[data-theme="emco-dark"]) .login-brand-copy{text-shadow:0 2px 12px #0007}
+.top-actions{display:flex;align-items:center;gap:12px}
+.notification-btn{display:flex;align-items:center;gap:6px;background:var(--surface);color:var(--danger);border:1px solid var(--border);border-radius:6px;padding:5px 9px;font-weight:700}
+.notification-btn span{font-size:18px;line-height:1}
+.overdue-banner{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;background:var(--accent-soft);border:1px solid var(--border);border-left:4px solid var(--danger);border-radius:7px;padding:11px 14px;margin-bottom:15px;color:var(--accent-ink)}
+.overdue-banner strong,.overdue-banner small{display:block}
+.overdue-banner small{color:var(--muted);font-size:12px}
+.check-line{display:flex;align-items:center;gap:8px;color:var(--text);margin-top:12px}.check-line input{width:17px;height:17px;min-height:0;accent-color:var(--accent)}
+.request-info .request-volume{color:var(--muted);font-size:12px;margin-top:3px}
+.request-row .badge.overdue{background:var(--accent-soft);color:var(--danger)}
+.request-row .btn{font-size:12px}
+.actions-inline{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.calendar-layout{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);gap:16px;align-items:start}
+.calendar-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:15px}.calendar-tools h2{flex:1;text-align:center;text-transform:capitalize;min-width:120px}
+.calendar-legend,.chart-legend{display:flex;flex-wrap:wrap;gap:12px;color:var(--muted);font-size:12px;margin:12px 0}.calendar-legend span,.chart-legend span{display:inline-flex;align-items:center;gap:6px}
+.legend-dot{width:8px;height:8px;border-radius:50%;display:inline-block}.due-dot{background:#d49b3f}.done-dot{background:var(--good)}.overdue-dot{background:var(--danger)}
+.calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.weekday{text-align:center;font-size:11px;color:var(--muted);padding:5px 0;font-weight:700}
+.day{min-width:0;height:67px;padding:6px 5px;background:var(--subtle);color:var(--text);border:1px solid var(--border);border-radius:6px;text-align:left;display:flex;flex-direction:column;justify-content:space-between}
+.day:hover{border-color:var(--accent)}.day.outside{opacity:.55}.day.selected{border:2px solid var(--accent);padding:5px 4px;background:var(--accent-soft)}.day.today .day-number{color:var(--accent-ink);font-weight:850}
+.day-number{font-weight:650;font-variant-numeric:tabular-nums}.day-count{font-size:10px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:flex;align-items:center;gap:3px}.day-count .legend-dot{width:6px;height:6px;flex-shrink:0}
+.calendar-detail .request-row{padding:12px 0}
+.analytics-controls{display:flex;align-items:flex-end;gap:9px;flex-wrap:wrap;margin-bottom:15px}.analytics-controls>div{flex:1;min-width:130px}.analytics-controls label{margin-top:0}
+.analytics-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:16px}
+.analytics-layout{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:16px;align-items:start}
+.analytics-layout .card-heading{margin-bottom:5px}
+.analytics-table{margin-top:16px}.analytics-table h2{margin-bottom:13px}
+.table-scroll{overflow:auto;max-width:100%}.table-scroll table{border-collapse:collapse;min-width:530px;width:100%;text-align:left;font-size:12px}.table-scroll th{color:var(--muted);font-weight:650;background:var(--subtle);white-space:nowrap}.table-scroll th,.table-scroll td{padding:11px 9px;border-bottom:1px solid var(--border);vertical-align:top}.table-scroll td{overflow-wrap:anywhere}.table-scroll td.num{text-align:right;font-variant-numeric:tabular-nums}
+.chart-item{margin:13px 0 18px}.chart-item>strong{display:block;font-size:13px;margin:0 0 5px}.chart-values{display:flex;justify-content:space-between;gap:12px;font-size:11px;color:var(--muted);margin:3px 0}.chart-track{height:9px;background:var(--subtle);border-radius:3px;overflow:hidden;border:1px solid var(--border)}.chart-fill{height:100%;background:var(--plan);border-radius:3px}.chart-fill.fact{background:var(--fact)}.plan-mark,.fact-mark{width:15px;height:7px;border-radius:2px;background:var(--plan);display:inline-block}.fact-mark{background:var(--fact)}
+.status-segments{height:15px;border-radius:4px;display:flex;overflow:hidden;background:var(--subtle);margin:17px 0}.status-segments span{height:100%}.status-line{display:flex;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--border)}.status-line+ p{margin-top:8px}
+.backup-card{margin-bottom:16px}.backup-card .request-row{padding:12px 0}
+.detail-dialog{color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:12px;box-shadow:0 20px 70px #0005;padding:20px;max-width:min(620px,95vw);width:100%;max-height:90vh;overflow:auto}
+.detail-dialog::backdrop{background:#141719a8}
+.detail-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.detail-value{background:var(--subtle);border:1px solid var(--border);border-radius:6px;padding:10px;overflow-wrap:anywhere}.detail-value span{display:block;font-size:11px;color:var(--muted)}.detail-value strong{font-size:14px}
+.detail-qr{display:flex;gap:13px;align-items:center;margin-top:15px}.detail-qr img{width:96px;height:96px;background:#fff;image-rendering:pixelated}.detail-qr p{font-size:12px;color:var(--muted)}
+@media(max-height:820px) and (min-width:881px){.sidebar nav .nav-item{min-height:34px;padding-top:7px;padding-bottom:7px}.side-scene .scene-photo{max-height:87px;aspect-ratio:auto;background-size:200% 200%}.sidebar .brand{margin-bottom:16px;padding-bottom:13px}.sidebar .side-section{margin-bottom:5px}.sidebar .user-card{padding-top:8px}}
+@media(max-width:1100px){.calendar-layout,.analytics-layout{grid-template-columns:1fr}.actions-inline{justify-content:flex-start}.analytics-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:880px){.sidebar{overflow:visible}.sidebar nav{overflow-x:auto;overflow-y:hidden}.side-scene{display:none}.sidebar .theme-label{padding:0}.top-actions{gap:5px}.notification-btn{font-size:11px;padding:4px}.notification-btn span{font-size:14px}.calendar-detail .card-heading{flex-wrap:wrap}}
+@media(max-width:480px){.sidebar .nav-item{min-height:35px}.calendar-grid{gap:2px}.day{height:52px;padding:4px 2px}.day.selected{padding:3px 1px}.day-count{font-size:8px;gap:1px}.analytics-controls>div{min-width:104px}.analytics-controls .btn{flex-grow:1}.detail-grid{grid-template-columns:1fr}.top-actions .connection{font-size:9px}.crumb{max-width:60%;white-space:normal}}
