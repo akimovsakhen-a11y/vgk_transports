@@ -4,6 +4,8 @@ const E=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt
 const fd=d=>d?E(String(d).split('-').reverse().join('.')+' г.'):'';
 const roles={admin:'Администратор',operator:'Оператор',viewer:'Просмотр'};
 const themes=[
+  {id:'emco',name:'EMCO · Светлая',colors:['#202124','#d62f2b','#eff1f2','#fff']},
+  {id:'emco-dark',name:'EMCO · Графит',colors:['#111214','#d62f2b','#2d3034','#f3f4f4']},
   {id:'light',name:'Светлая',colors:['#ffffff','#2859c5','#f4f6f9','#192436']},
   {id:'graphite',name:'Графит',colors:['#171c23','#70a0ff','#20252d','#36404b']},
   {id:'north',name:'Север',colors:['#16363d','#087b82','#edf3f4','#fff']},
@@ -13,16 +15,17 @@ const themes=[
 let me=null,R=[],flt='all',last='',defaults={},loading=false,toastTimer,epoch=0;
 const media=matchMedia('(prefers-color-scheme: dark)');
 function applyTheme(name){
-  if(!themes.some(t=>t.id===name))name='light';
+  if(!themes.some(t=>t.id===name))name='emco';
   try{localStorage.setItem('vgk-theme',name)}catch{}
   document.documentElement.dataset.theme=name==='system'?(media.matches?'graphite':'light'):name;
-  $('#theme').value=name;
+  $('#theme').value=name;$('#login-theme').value=name;
   document.querySelectorAll('.theme-option').forEach(b=>{b.classList.toggle('selected',b.dataset.theme===name);b.setAttribute('aria-pressed',String(b.dataset.theme===name))});
 }
+for(const selector of ['#theme','#login-theme'])$(selector).innerHTML=themes.map(t=>`<option value="${t.id}">${t.name}</option>`).join('');
 $('#theme-options').innerHTML=themes.map(t=>`<button class="theme-option" data-theme="${t.id}" aria-pressed="false"><span class="swatch">${t.colors.map(c=>`<i style="background:${c}"></i>`).join('')}</span>${t.name}</button>`).join('');
-let initialTheme='light';try{initialTheme=localStorage.getItem('vgk-theme')||'light'}catch{}
+let initialTheme='emco';try{initialTheme=localStorage.getItem('vgk-theme')||'emco'}catch{}
 applyTheme(initialTheme);
-$('#theme').onchange=e=>applyTheme(e.target.value);
+$('#theme').onchange=$('#login-theme').onchange=e=>applyTheme(e.target.value);
 $('#theme-options').onclick=e=>{const b=e.target.closest('[data-theme]');if(b)applyTheme(b.dataset.theme)};
 media.addEventListener('change',()=>{if($('#theme').value==='system')applyTheme('system')});
 
