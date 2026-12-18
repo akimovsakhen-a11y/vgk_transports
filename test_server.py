@@ -134,8 +134,8 @@ class TestServer(unittest.TestCase):
                 for path in ("/extras.js","/manifest.webmanifest","/sw.js","/icon-192.png","/wall-ship.webp","/offline.html"):
                     self.assertEqual(req(anon,path)[0],200)
                 self.assertEqual(req(anon,"/api/ocr/status")[0],401)
-                self.assertEqual(req(viewer,"/api/ocr","POST",b"bad")[0],403)
-                self.assertEqual(req(operator,"/api/ocr","POST",b"bad")[0],400)
+                self.assertEqual(req(viewer,"/api/ocr","POST",b"bad")[0],404)
+                self.assertEqual(req(operator,"/api/ocr","POST",b"bad")[0],404)
                 self.assertEqual(req(viewer,"/api/profile","PUT",{"display_name":"Тест","widgets":["recent","plan"],"color":"teal","density":"compact"})[0],200)
                 self.assertEqual(req(viewer,"/api/me")[1]["profile"]["widgets"],["recent","plan"])
                 self.assertNotEqual(req(admin,"/api/me")[1]["profile"]["display_name"],"Тест")
@@ -151,11 +151,15 @@ class TestServer(unittest.TestCase):
                 self.assertEqual(photo["uploaded_file"],"photo.png")
                 self.assertEqual(req(operator,route+"/ttn/1")[1],avatar)
                 review={"filename":"photo.png","fields":{"number":"001","date":"2026-12-19","material":"Уголь","volume":"5","unit":"т"}}
-                self.assertEqual(req(viewer,route+"/ttn/1/review","PUT",review)[0],403)
-                self.assertEqual(req(operator,route+"/ttn/1/review","PUT",{**review,"filename":"wrong.png"})[0],409)
-                code, reviewed=req(operator,route+"/ttn/1/review","PUT",review)
-                self.assertEqual(code,200)
-                self.assertEqual(reviewed["ttn_meta"]["photo.png"]["fields"]["unit"],"т")
+                self.assertEqual(req(operator,route+"/ttn/1/recognize","POST",{})[0],404)
+                self.assertEqual(req(operator,route+"/ttn/1/review","PUT",review)[0],404)
+                # Retain saved metadata from previous versions, even after editing a request.
+                with app.LOCK:
+                    items=app.read_json(app.DB,[])
+                    old=app.find_request(items,str(r["id"]))
+                    old["ttn_meta"]={"photo.png":{"fields":review["fields"],"reviewed_by":"operator","reviewed_at":"2026-12-19"}}
+                    app.write_json(app.DB,items)
+                self.assertEqual(req(operator,route,"PUT",{"done":True})[1]["ttn_meta"]["photo.png"]["fields"]["unit"],"т")
                 self.assertEqual(req(admin,route+"/ttn/1","DELETE")[1]["ttn_meta"],{})
                 self.assertEqual(req(admin,route+"/ttn/0","DELETE")[0],200)
                 self.assertEqual(req(admin,route,"DELETE")[0],200)

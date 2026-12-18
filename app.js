@@ -151,13 +151,13 @@ function useRequest(r,copy=false){
   updateEditor();prev();if($('#request-detail').open)$('#request-detail').close();go('new');
 }
 $('#cancel-edit').onclick=()=>{resetForm();go('list')};
-const pages={home:['Главная','Обзор заявок и поставок.'],ocr:['ИИ-документы','Локальное распознавание и проверка товарно-транспортных накладных.'],new:['Новая заявка','Заполните данные — документ сформируется автоматически.'],list:['Реестр заявок','Отслеживайте исполнение и печатайте сохранённые заявки.'],ttn:['Подписанные ТТН','Загружайте PDF и фотографии, находите документы по номеру заявки.'],calendar:['Календарь поставок','Плановое исполнение заявок по дням.'],analytics:['План и факт','Сравнение объёмов и выгрузка отчёта Excel по плановой дате.'],audit:['Журнал и резервные копии','История действий и защищённые архивы данных.'],settings:['Настройки','Управляйте оформлением и доступом к системе.']};
+const pages={home:['Главная','Обзор заявок и поставок.'],new:['Новая заявка','Заполните данные — документ сформируется автоматически.'],list:['Реестр заявок','Отслеживайте исполнение и печатайте сохранённые заявки.'],ttn:['Подписанные ТТН','Загружайте PDF и фотографии, находите документы по номеру заявки.'],calendar:['Календарь поставок','Плановое исполнение заявок по дням.'],analytics:['План и факт','Сравнение объёмов и выгрузка отчёта Excel по плановой дате.'],audit:['Журнал и резервные копии','История действий и защищённые архивы данных.'],settings:['Настройки','Управляйте оформлением и доступом к системе.']};
 function go(t){
   if(!pages[t]||t==='audit'&&me?.role!=='admin')return;
   document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x.id===t));
   document.querySelectorAll('#nav button').forEach(b=>{b.classList.toggle('on',b.dataset.t===t);if(b.dataset.t===t)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
   $('#crumb').textContent=$('#page-title').textContent=pages[t][0];$('#page-subtitle').textContent=pages[t][1];
-  $('#metrics').hidden=['home','ocr','settings','audit','calendar','analytics'].includes(t);$('#new-shortcut').hidden=!['list','ttn','calendar'].includes(t)||!canWrite();
+  $('#metrics').hidden=['home','settings','audit','calendar','analytics'].includes(t);$('#new-shortcut').hidden=!['list','ttn','calendar'].includes(t)||!canWrite();
   if(t==='calendar')renderCalendar();if(t==='analytics')renderAnalytics();if(t==='audit')loadAudit();
   if(t==='new'&&editId!==null){$('#page-title').textContent='Редактирование заявки №'+editNumber;$('#crumb').textContent='Редактирование'}
   if(t==='settings'&&me?.role==='admin')loadUsers();if(typeof onPage==='function')onPage(t);
@@ -198,9 +198,9 @@ function render(){
     ${canDelete()?'<button class="btn secondary compact danger" data-action="delete">Удалить</button>':''}</div></div>`).join(''):empty('Заявки не найдены',R.length?'Измените фильтр или поисковый запрос.':'Создайте первую заявку в разделе «Новая заявка».');
   const t=R.filter(r=>matches(r,$('#ttn-search').value));
   $('#tc').innerHTML=t.length?t.map(r=>`<div class="request-row" data-id="${E(r.id)}"><div class="request-info"><strong>№${E(r.n)} · ${E(r.mat)} · ${E(r.vol)} м³</strong><small>${fd(r.di)} · ${(r.files||[]).length} файлов</small>
-    <div class="files">${(r.files||[]).map((name,i)=>`<span class="file-chip"><a href="/api/requests/${encodeURIComponent(r.id)}/ttn/${i}" target="_blank" rel="noopener">${E(name)}</a>${canWrite()?`<button data-action="recognize-file" data-index="${i}" title="Распознать ТТН" aria-label="Распознать ТТН">✦</button>`:''}${r.ttn_meta?.[name]?'<span class="verified-label" title="Проверено сотрудником">✓</span>':''}${canDelete()?`<button data-action="delete-file" data-index="${i}" aria-label="Удалить ТТН">×</button>`:''}</span>`).join('')||'<small>ТТН ещё не прикреплены</small>'}</div></div>
-    ${canWrite()?'<label class="btn primary compact">＋ Прикрепить документ<input type="file" accept="application/pdf,image/jpeg,image/png,image/webp" multiple hidden></label>':''}</div>`).join(''):empty('Документы не найдены',R.length?'Измените поисковый запрос.':'Сначала создайте заявку.');
-  if(typeof renderHome==='function'){renderHome();refreshOCRRequests()}if($('#calendar').classList.contains('on'))renderCalendar();if($('#analytics').classList.contains('on'))renderAnalytics();
+    <div class="files">${(r.files||[]).map((name,i)=>`<span class="file-chip"><a href="/api/requests/${encodeURIComponent(r.id)}/ttn/${i}" target="_blank" rel="noopener">${E(name)}</a>${r.ttn_meta?.[name]?'<span class="verified-label" title="Проверено сотрудником">✓</span>':''}${canDelete()?`<button data-action="delete-file" data-index="${i}" aria-label="Удалить ТТН">×</button>`:''}</span>`).join('')||'<small>ТТН ещё не прикреплены</small>'}</div></div>
+    ${canWrite()?'<div class="ttn-upload-actions"><label class="btn primary compact">＋ Прикрепить документ<input type="file" accept="application/pdf,image/jpeg,image/png,image/webp" multiple hidden></label><label class="btn secondary compact ttn-camera">📷 Снять фото<input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" hidden></label></div>':''}</div>`).join(''):empty('Документы не найдены',R.length?'Измените поисковый запрос.':'Сначала создайте заявку.');
+  if(typeof renderHome==='function')renderHome();if($('#calendar').classList.contains('on'))renderCalendar();if($('#analytics').classList.contains('on'))renderAnalytics();
 }
 $('#lc').onclick=async e=>{
   const b=e.target.closest('[data-action]'),row=e.target.closest('[data-id]');if(!b||!row)return;
@@ -224,7 +224,7 @@ $('#tc').onchange=async e=>{
   finally{inp.value='';inp.disabled=false;await load()}
 };
 $('#tc').onclick=async e=>{
-  const b=e.target.closest('[data-action]'),row=e.target.closest('[data-id]');if(!b||!row)return;if(b.dataset.action==='recognize-file'){openExistingOCR(row.dataset.id,Number(b.dataset.index));return}if(b.dataset.action!=='delete-file'||!confirm('Удалить этот документ?'))return;
+  const b=e.target.closest('[data-action]'),row=e.target.closest('[data-id]');if(!b||!row)return;if(b.dataset.action!=='delete-file'||!confirm('Удалить этот документ?'))return;
   try{await api('/requests/'+encodeURIComponent(row.dataset.id)+'/ttn/'+encodeURIComponent(b.dataset.index),{method:'DELETE'});await load();toast('ТТН удалена.')}catch(e){toast(e.message,true)}
 };
 $('#password-form').onsubmit=async e=>{

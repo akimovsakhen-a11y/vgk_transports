@@ -16,7 +16,6 @@ import time
 import urllib.parse
 import zipfile
 from datetime import date, datetime
-from document_ocr import MAX_OCR, MIMES, FIELDS as OCR_FIELDS, kind, recognize, capabilities
 from transport_tools import qr_data_uri, qr_png, xlsx_report, volume
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -31,6 +30,17 @@ AUDIT = DATA / "audit.jsonl"
 BACKUPS = DATA / "backups"
 DEFAULTS = BASE / "defaults.local.json"
 MAX_UPLOAD = 100 * 1024 * 1024
+MAX_PHOTO = 20 * 1024 * 1024
+MIMES = {"pdf":"application/pdf","jpg":"image/jpeg","jpeg":"image/jpeg","png":"image/png","webp":"image/webp"}
+
+def attachment_kind(data):
+    """Recognize file type by signature, without OCR or external processes."""
+    if data.startswith(b"%PDF-"): return "pdf"
+    if data.startswith(b"\xff\xd8\xff"): return "jpg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"): return "png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP": return "webp"
+    raise ValueError("Поддерживаются PDF, JPEG, PNG и WebP.")
+
 MAX_JSON = 128 * 1024
 SESSION_SECONDS = 8 * 60 * 60
 ITERATIONS = 600_000
@@ -430,7 +440,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(200, avatar.read_bytes(), "image/png")
                 if method == "PUT":
                     data = self.body(512 * 1024)
-                    if len(data) < 33 or kind(data) != "png" or data[12:16] != b"IHDR" or not all(1 <= int.from_bytes(data[i:i+4],"big") <= 512 for i in (16,20)):
+                    if len(data) < 33 or attachment_kind(data) != "png" or data[12:16] != b"IHDR" or not all(1 <= int.from_bytes(data[i:i+4],"big") <= 512 for i in (16,20)):
                         raise ValueError("Аватар должен быть PNG до 512×512.")
                     avatar.parent.mkdir(parents=True, exist_ok=True)
                     avatar.write_bytes(data)
@@ -438,11 +448,6 @@ class Handler(BaseHTTPRequestHandler):
                 if method == "DELETE":
                     avatar.unlink(missing_ok=True)
                     return self.send(200, profile(actor["username"]))
-        if p == ["api", "ocr", "status"] and method == "GET":
-            return self.send(200, capabilities())
-        if p == ["api", "ocr"] and method == "POST":
-            if actor["role"] == "viewer": raise APIError(403, "Недостаточно прав.")
-            return self.send(200, recognize(self.body(MAX_OCR)))
         if p == ["api", "defaults"] and method == "GET":
             d = {"vol": "200", "tr": "Самосвал", "qty": "1"}
             local = read_json(DEFAULTS, {})
@@ -553,8 +558,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(201, r)
         if len(p) == 4 and p[3] == "ttn" and method == "POST":
             data = self.body(MAX_UPLOAD)
-            ext = kind(data)
-            if ext != "pdf" and len(data) > MAX_OCR: raise APIError(413, "Фото не более 20 МБ.")
+            ext = attachment_kind(data)
+            if ext != "pdf" and len(data) > MAX_PHOTO: raise APIError(413, "Фото не более 20 МБ.")
             with LOCK:
                 items = read_json(DB, [])
                 r = find_request(items, p[2])
@@ -573,21 +578,6 @@ class Handler(BaseHTTPRequestHandler):
                 write_json(DB, items)
                 audit(actor["username"], "ttn_add", r, name)
             return self.send(201, {**r, "uploaded_file":name})
-        if len(p) == 6 and p[3] == "ttn" and p[5] == "recognize" and method == "POST":
-            with LOCK:
-                r = find_request(read_json(DB, []), p[2])
-                try:
-                    i = int(p[4])
-                    if i < 0: raise IndexError()
-                    name = r["files"][i]
-                    file = child(child(TTN, "Заявка_%s" % int(r["n"])), name)
-                    if not file.is_file(): raise IndexError()
-                    if file.stat().st_size > MAX_OCR: raise ValueError("Для распознавания — не более 20 МБ.")
-                    data = file.read_bytes()
-                except (TypeError, IndexError, KeyError): raise APIError(404, "ТТН не найдена.")
-            result = recognize(data)
-            result["filename"] = name
-            return self.send(200,result)
         with LOCK:
             items = read_json(DB, [])
             r = find_request(items, p[2]) if len(p) >= 3 else None
@@ -636,7 +626,7 @@ class Handler(BaseHTTPRequestHandler):
                 write_json(DB, items)
                 audit(actor["username"], "delete", r)
                 return self.send(200, {"ok": True})
-            if len(p) in (5,6) and p[3] == "ttn":
+            if len(p) == 5 and p[3] == "ttn":
                 try:
                     i = int(p[4])
                     if i < 0:
@@ -645,24 +635,6 @@ class Handler(BaseHTTPRequestHandler):
                     file = child(child(TTN, "Заявка_%s" % int(r["n"])), name)
                 except (ValueError, IndexError, KeyError):
                     raise APIError(404, "ТТН не найдена.")
-                if len(p) == 6 and p[5] == "review" and method == "PUT":
-                    d = self.json_body()
-                    if d.get("filename") != name or not file.is_file(): raise APIError(409, "Документ изменён. Откройте его заново.")
-                    raw = d.get("fields")
-                    if not isinstance(raw,dict): raise ValueError("Некорректные поля.")
-                    fields = {}
-                    for key in OCR_FIELDS:
-                        v = raw.get(key,"")
-                        if not isinstance(v,str) or len(v)>250: raise ValueError("Некорректное поле.")
-                        fields[key] = v.strip()
-                    if fields["date"]: date.fromisoformat(fields["date"])
-                    if fields["volume"] and volume(fields["volume"]) is None: raise ValueError("Некорректный объём.")
-                    if fields["unit"] not in ("", "м³", "т"): raise ValueError("Некорректная единица.")
-                    r.setdefault("ttn_meta", {})[name] = {"fields": fields, "reviewed_by":actor["username"], "reviewed_at":now_text()}
-                    write_json(DB,items)
-                    audit(actor["username"],"ttn_review",r,name)
-                    return self.send(200,r)
-                if len(p) != 5: raise APIError(404,"Не найдено.")
                 if method == "GET" and file.exists():
                     return self.send(200, file.read_bytes(), MIMES.get(file.suffix[1:].lower(),"application/pdf"), {"Content-Disposition": "inline; filename*=UTF-8''" + urllib.parse.quote(name)})
                 if method == "DELETE":
